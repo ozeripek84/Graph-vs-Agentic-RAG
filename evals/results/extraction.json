@@ -1,0 +1,10 @@
+{
+ "model": "qwen2.5:0.5b",
+ "sample": 100,
+ "failed": 15,
+ "passages": 4452,
+ "tokens_in": 163.6,
+ "tokens_out": 156.9,
+ "seconds": 3.98,
+ "usd": 0.0
+}

@@ -98,11 +98,8 @@ def extraction_sample(size: int = 100) -> dict:
     extraction.extract(sample[0])  # load the model before the clock starts
     for passage in sample:
         start = time.perf_counter()
-        try:
-            _, reply = extraction.extract(passage)
-        except (llm.LLMError, ValueError, KeyError):
-            failed += 1
-            continue
+        found, reply = extraction.extract(passage)
+        failed += found is None  # its cost counts all the same
         seconds.append(time.perf_counter() - start)
         tokens_in.append(reply.input_tokens)
         tokens_out.append(reply.output_tokens)

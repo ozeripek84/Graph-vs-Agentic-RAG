@@ -33,11 +33,14 @@ def forecast(passages: int) -> tuple[int, int]:
 
 def extract(
     passage: Passage, complete: Callable = llm.complete
-) -> tuple[list[str], llm.Completion]:
-    """The names in one passage, and what the call cost. Raises LLMError or ValueError."""
+) -> tuple[list[str] | None, llm.Completion]:
+    """The names in one passage, or None if the reply is no use, and what the call cost."""
     message = f"{passage.title}: {passage.text}"
     reply = complete(SYSTEM, message, SCHEMA, 0, 800)
-    facts = json.loads(reply.text)["facts"]
+    try:
+        facts = json.loads(reply.text)["facts"]
+    except (ValueError, KeyError):  # most often a reply that was cut off at the limit
+        return None, reply
     found = [norm(bare(passage.title))]
     found += [norm(fact[part]) for fact in facts for part in ("subject", "object")]
     return [n for n in dict.fromkeys(found) if n], reply

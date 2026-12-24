@@ -1,6 +1,6 @@
 from conftest import PASSAGES
 
-from graph_vs_agentic_rag import graph
+from graph_vs_agentic_rag import extraction, graph, library, llm
 from graph_vs_agentic_rag.graph import Graph
 from graph_vs_agentic_rag.names import names
 
@@ -57,3 +57,19 @@ def test_every_search_returns_as_many_passages_as_asked(library):
         for k in (3, 8):
             found = ids(source.search("Blue Harbour", k))
             assert len(found) == len(set(found)) == k
+
+
+def test_the_graph_can_be_built_by_a_model(corpus, monkeypatch):
+    """A reply that is cut off costs tokens; its passage keeps the names found by rules."""
+
+    def complete(system, message, schema, seed, limit):
+        fact = '{"subject": "Ana Lind", "relation": "grew up in", "object": "Torvik"}'
+        text = '{"facts": [' + fact + ("]}" if message.startswith("Ana Lind") else "")
+        return llm.Completion(text, 100, 10)
+
+    monkeypatch.setattr(extraction.extract, "__defaults__", (complete,))
+    cost = library.build("model")
+    mentions = graph.load(corpus / "graph.json")
+    assert (cost["graph_failed"], cost["graph_tokens"]) == (9, 1100)
+    assert mentions["p1"] == ["ana lind", "torvik"]
+    assert mentions["p0"] == graph.extract(PASSAGES)["p0"]

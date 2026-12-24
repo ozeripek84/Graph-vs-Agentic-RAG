@@ -28,14 +28,16 @@ def build(extract: str = "rules") -> dict:
     index = Index(passages)
     np.save(config.DATA / "vectors.npy", index.vectors)
     built = time.perf_counter()
-    tokens = 0
+    tokens = failed = 0
+    mentions = graph.extract(passages)
     if extract == "model":
-        mentions = {}
         for p in passages:
-            mentions[p.id], reply = extraction.extract(p)
+            found, reply = extraction.extract(p)
             tokens += reply.input_tokens + reply.output_tokens
-    else:
-        mentions = graph.extract(passages)
+            if found is None:
+                failed += 1  # this passage keeps the names found by rules
+            else:
+                mentions[p.id] = found
     graph.save(mentions, config.DATA / "graph.json")
     net = Graph(index, mentions).net
     done = time.perf_counter()
@@ -48,6 +50,7 @@ def build(extract: str = "rules") -> dict:
         "graph_names": sum(n.startswith("name:") for n in net),
         "graph_edges": net.number_of_edges(),
         "graph_tokens": tokens,
+        "graph_failed": failed,
     }
     (config.DATA / "build.json").write_text(json.dumps(cost, indent=1) + "\n", encoding="utf-8")
     return cost

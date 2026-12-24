@@ -17,6 +17,8 @@ def setup(args: argparse.Namespace) -> None:
     print(f"  {passages:,} passages. Building the index and the graph ...")
     cost = build(args.extract)
     print(f"  index: {cost['index_seconds']} s, graph: {cost['graph_seconds']} s more")
+    if cost["graph_failed"]:
+        print(f"  {cost['graph_failed']} passages without usable facts keep the names by rules")
 
 
 async def _ask(args: argparse.Namespace) -> None:
