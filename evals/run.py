@@ -4,8 +4,8 @@ uv run python evals/run.py retrieval            which passages are found; no lan
 uv run python evals/run.py extraction           what a graph built by the model would cost
 uv run python evals/run.py answers              answers, three runs; can be stopped and resumed
 
---split dev uses the development questions. With a paid model, `answers` prints an estimate of the
-cost first and starts only with --yes.
+--split dev uses the development questions. With a hosted model, an estimate of the cost is printed
+first, and the run starts only with --yes.
 """
 
 import argparse
@@ -119,17 +119,11 @@ def extraction_sample(size: int = 100) -> dict:
     }
 
 
-def estimate(questions: int, runs: int) -> str:
-    """A rough forecast from the mean number of calls and tokens of the local model."""
-    calls = questions * runs * len({**SYSTEMS, **PLANNED})
+def forecast(questions: int, runs: int) -> tuple[int, int, int]:
+    """Calls, tokens in and tokens out of `answers`, rounded up from the local model."""
+    calls = questions * runs * len({**SYSTEMS, **PLANNED}) + questions
     steps = questions * runs * len(PLANNED) * agent.FOLLOW_UPS
-    tokens_in, tokens_out = calls * 1200 + steps * 1000, calls * 20 + steps * 50
-    text = f"up to {calls + steps:,} calls, {tokens_in:,} tokens in, {tokens_out:,} out"
-    if config.LLM_MODEL in llm.PRICES:
-        price_in, price_out = llm.PRICES[config.LLM_MODEL]
-        usd = (tokens_in * price_in + tokens_out * price_out) / 1e6
-        return f"{text}: about ${usd:.2f}, more if the model thinks before it answers"
-    return f"{text}; the price of {config.LLM_MODEL} is not known here"
+    return calls + steps, calls * 1200 + steps * 1000, calls * 20 + steps * 50
 
 
 async def answers(questions: list[data.Question], runs: int, path: Path) -> dict:
@@ -209,14 +203,12 @@ def main() -> None:
     logging.getLogger("httpx2").setLevel(logging.WARNING)
     suffix = "" if args.split == "test" else "-dev"
     if args.what == "extraction":
+        llm.confirm(args.yes, 101, *extraction.forecast(101))
         return save("extraction", extraction_sample())
     questions = data.questions(args.split)
     if args.what == "retrieval":
         return save(f"retrieval{suffix}", asyncio.run(retrieval(questions)))
-    if config.LLM_PROVIDER != "ollama":
-        print(estimate(len(questions), args.runs))
-        if not args.yes:
-            raise SystemExit("Nothing was sent. Add --yes to start.")
+    llm.confirm(args.yes, *forecast(len(questions), args.runs))
     model = config.LLM_MODEL.replace("/", "_").replace(":", "_")
     log = RUNS / f"answers-{model}{suffix}.jsonl"
     save(f"answers-{model}{suffix}", asyncio.run(answers(questions, args.runs, log)))

@@ -33,6 +33,21 @@ class Completion:
         return (self.input_tokens * price_in + self.output_tokens * price_out) / 1e6
 
 
+def confirm(yes: bool, calls: int, tokens_in: int, tokens_out: int) -> None:
+    """Before a job with many calls: a local model just starts, any other needs a yes first."""
+    if config.LLM_PROVIDER == "ollama":
+        return
+    print(f"Up to {calls:,} calls, {tokens_in:,} tokens in and {tokens_out:,} out (estimate).")
+    if config.LLM_MODEL in PRICES:
+        price_in, price_out = PRICES[config.LLM_MODEL]
+        usd = (tokens_in * price_in + tokens_out * price_out) / 1e6
+        print(f"About ${usd:.2f}, more if the model thinks before it answers.")
+    else:
+        print(f"The price of {config.LLM_MODEL} is not known here.")
+    if not yes:
+        raise SystemExit("Nothing was sent. Add --yes to start.")
+
+
 def complete(
     system: str, message: str, schema: dict | None = None, seed: int = 0, limit: int = 300
 ) -> Completion:

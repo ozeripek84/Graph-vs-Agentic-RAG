@@ -26,6 +26,11 @@ SCHEMA = _strict(
 )
 
 
+def forecast(passages: int) -> tuple[int, int]:
+    """Tokens in and out, rounded up from the local model."""
+    return passages * 250, passages * 300
+
+
 def extract(
     passage: Passage, complete: Callable = llm.complete
 ) -> tuple[list[str], llm.Completion]:

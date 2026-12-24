@@ -3,7 +3,7 @@
 import argparse
 import asyncio
 
-from graph_vs_agentic_rag import agent, config, data, systems
+from graph_vs_agentic_rag import agent, config, data, extraction, llm, systems
 
 
 def setup(args: argparse.Namespace) -> None:
@@ -11,7 +11,10 @@ def setup(args: argparse.Namespace) -> None:
 
     print("Downloading the questions and passages (59 MB are read, 3 MB are kept) ...")
     data.download()
-    print(f"  {len(data.passages()):,} passages. Building the index and the graph ...")
+    passages = len(data.passages())
+    if args.extract == "model":
+        llm.confirm(args.yes, passages, *extraction.forecast(passages))
+    print(f"  {passages:,} passages. Building the index and the graph ...")
     cost = build(args.extract)
     print(f"  index: {cost['index_seconds']} s, graph: {cost['graph_seconds']} s more")
 
@@ -48,6 +51,7 @@ def main() -> None:
     commands = parser.add_subparsers(required=True)
     p = commands.add_parser("setup", help="download the data and build the index and the graph")
     p.add_argument("--extract", choices=["rules", "model"], default="rules")
+    p.add_argument("--yes", action="store_true", help="start an extraction with a hosted model")
     p.set_defaults(run=setup)
     p = commands.add_parser("ask", help="answer one question")
     p.add_argument("question")

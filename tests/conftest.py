@@ -1,11 +1,14 @@
 """An invented corpus and a stand-in for the embedding model, so that tests need no download."""
 
+import json
 import zlib
+from dataclasses import asdict
+from pathlib import Path
 
 import numpy as np
 import pytest
 
-from graph_vs_agentic_rag import graph, onnx
+from graph_vs_agentic_rag import config, graph, onnx
 from graph_vs_agentic_rag.data import Passage
 from graph_vs_agentic_rag.graph import Graph
 from graph_vs_agentic_rag.index import Index, words
@@ -30,6 +33,23 @@ def fake_embed(text: str, query: bool = False) -> np.ndarray:
     for word in words(text):
         vector[zlib.crc32(word.encode()) % 256] += 1
     return vector / np.linalg.norm(vector)
+
+
+def write_corpus(folder: Path) -> Path:
+    """The files that `gva setup` would leave behind, for the invented corpus."""
+    lines = "\n".join(json.dumps(asdict(p)) for p in PASSAGES)
+    (folder / "passages.jsonl").write_text(lines + "\n", encoding="utf-8")
+    np.save(folder / "vectors.npy", Index(PASSAGES).vectors)
+    graph.save(graph.extract(PASSAGES), folder / "graph.json")
+    (folder / "build.json").write_text("{}", encoding="utf-8")
+    return folder
+
+
+@pytest.fixture
+def corpus(monkeypatch, tmp_path) -> Path:
+    monkeypatch.setattr(onnx, "embed", fake_embed)
+    monkeypatch.setattr(config, "DATA", write_corpus(tmp_path))
+    return tmp_path
 
 
 @pytest.fixture

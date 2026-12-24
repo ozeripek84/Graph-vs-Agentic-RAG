@@ -1,15 +1,11 @@
 """The MCP server, once in the same process and once as a program that talks over stdio."""
 
 import asyncio
-import json
 import sys
-from dataclasses import asdict
 
-import numpy as np
-from conftest import PASSAGES
+from conftest import PASSAGES, write_corpus
 from mcp import Client, StdioServerParameters
 
-from graph_vs_agentic_rag import graph, onnx
 from graph_vs_agentic_rag.server import build_server
 
 
@@ -41,15 +37,10 @@ def test_an_unknown_passage_is_an_error_with_a_reason(library):
 
 def test_over_stdio_with_the_real_embedding_model(tmp_path):
     """Starts `gva serve` on the invented corpus, as another MCP client would."""
-    lines = "\n".join(json.dumps(asdict(p)) for p in PASSAGES)
-    (tmp_path / "passages.jsonl").write_text(lines + "\n", encoding="utf-8")
-    vectors = np.stack([onnx.embed(f"{p.title}: {p.text}") for p in PASSAGES])
-    np.save(tmp_path / "vectors.npy", vectors)
-    graph.save(graph.extract(PASSAGES), tmp_path / "graph.json")
     server = StdioServerParameters(
         command=sys.executable,
         args=["-m", "graph_vs_agentic_rag.cli", "serve"],
-        env={"GVA_DATA": str(tmp_path)},
+        env={"GVA_DATA": str(write_corpus(tmp_path))},
     )
 
     async def work(client):
