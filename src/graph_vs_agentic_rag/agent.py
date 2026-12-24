@@ -37,19 +37,21 @@ class Trace:
     steps: list[dict] = field(default_factory=list)
     stopped: str = ""  # why the agent did not go on
     model_calls: int = 0
-    tokens: int = 0
+    tokens_in: int = 0
+    tokens_out: int = 0
     usd: float = 0.0
 
     def count(self, completion: llm.Completion) -> None:
         self.model_calls += 1
-        self.tokens += completion.input_tokens + completion.output_tokens
+        self.tokens_in += completion.input_tokens
+        self.tokens_out += completion.output_tokens
         self.usd += completion.cost_usd
 
 
 @dataclass
 class Move:
     tool: str  # "search", "graph_neighbors" or "stop"
-    query: str = ""
+    query: str = ""  # for "stop": why
     node: str = ""
 
 
@@ -72,7 +74,7 @@ async def run(question: str, client: Client, choose: Callable) -> Trace:
     for _ in range(FOLLOW_UPS):
         move = choose(question, read, trace, graph)
         if move.tool == "stop":
-            trace.stopped = "enough evidence"
+            trace.stopped = move.query
             break
         if (key := (move.tool, norm(f"{move.node} {move.query}"))) in asked:
             trace.stopped = "the same query again"
@@ -108,8 +110,10 @@ def by_rules(question: str, read: list[Found], trace: Trace, graph: bool) -> Mov
     the words of the question that it does not explain. With a graph, every second step takes the
     neighbours of the passage instead."""
     turn = len(trace.steps) - 1
-    if turn >= len(read) or not unexplained(question, read):
-        return Move("stop")
+    if not unexplained(question, read):
+        return Move("stop", "enough evidence")
+    if turn >= len(read):
+        return Move("stop", "nothing left to follow")
     passage = read[turn]
     if graph and turn % 2:
         return Move("graph_neighbors", question, passage.id)
@@ -161,9 +165,11 @@ def by_model(seed: int = 0, complete: Callable = llm.complete) -> Callable:
             answer = json.loads(reply.text)
             step, query = answer["step"], str(answer["query"]).strip()
         except (llm.LLMError, json.JSONDecodeError, KeyError, TypeError):
-            return Move("search", "")
+            return Move("stop", "the model failed")
+        if step == "stop":
+            return Move("stop", "enough evidence")
         if step == "graph":
             return Move("graph_neighbors", query or question, str(answer.get("name", "")))
-        return Move(step, query)
+        return Move("search", query) if query else Move("stop", "the model wrote no query")
 
     return choose

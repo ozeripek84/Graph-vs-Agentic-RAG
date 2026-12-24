@@ -13,7 +13,7 @@ import numpy as np
 
 from graph_vs_agentic_rag.data import Passage
 from graph_vs_agentic_rag.index import Index
-from graph_vs_agentic_rag.names import bare, names, norm
+from graph_vs_agentic_rag.names import bare, names, norm, sentences
 
 SEEDS = 3  # passages of the flat search from which the walk starts
 DAMPING = 0.85  # chance that the walk goes on; otherwise it jumps back to a seed
@@ -35,6 +35,12 @@ def extract(passages: list[Passage]) -> dict[str, list[str]]:
     return found
 
 
+def mention(passage: Passage, name: str) -> str:
+    """The first sentence with the name, or the first sentence if only the title has it."""
+    lines = sentences(passage.text)
+    return next((s for s in lines if f" {name} " in f" {norm(s)} "), lines[0])
+
+
 class Graph:
     def __init__(self, index: Index, mentions: dict[str, list[str]]) -> None:
         self.index = index
@@ -49,8 +55,9 @@ class Graph:
 
     # --- tool of the agent ---------------------------------------------------------------
 
-    def neighbours(self, node: str, query: str, k: int = 5) -> list[tuple[Passage, str]]:
-        """Passages that share a name with a passage (or that have the name), and that name."""
+    def neighbours(self, node: str, query: str, k: int = 5) -> list[tuple[Passage, str, str]]:
+        """Passages that share a name with a passage (or that have the name): the passage, the
+        rarest shared name, and the sentence that has it."""
         start = [f"name:{norm(node)}"] if node not in self.index.number else None
         start = [n for n in start if n in self.net] if start else list(self.net.adj.get(node, ()))
         strength, best = defaultdict(float), {}
@@ -63,7 +70,8 @@ class Graph:
         if not strength:
             return []
         order = self._rank(strength, self.index.by_meaning(query))[:k]
-        return [(self.index.passages[self.index.number[p]], best[p][1]) for p in order]
+        linked = [(self.index.passages[self.index.number[p]], best[p][1]) for p in order]
+        return [(p, name, mention(p, name)) for p, name in linked]
 
     # --- GraphRAG in one shot ------------------------------------------------------------
 
@@ -79,7 +87,10 @@ class Graph:
             walk = nx.pagerank(self.net, alpha=DAMPING, personalization=inside, weight="weight")
             top = max(walk.values())
             rank |= {n: v / top for n, v in walk.items() if not n.startswith("name:")}
-        order = self._rank(rank, similarity)[:k]
+        order = self._rank(rank, similarity)
+        if len(order) < k:  # few passages have links: fill up from the flat search
+            order += [p.id for p in self.index.search(query, 2 * k) if p.id not in rank]
+        order = order[:k]
         return [self.index.passages[self.index.number[p]] for p in order]
 
     def _rank(self, strength: dict[str, float], similarity: np.ndarray) -> list[str]:

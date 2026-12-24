@@ -6,7 +6,7 @@ from functools import lru_cache
 
 import numpy as np
 
-from graph_vs_agentic_rag import config, data, graph
+from graph_vs_agentic_rag import config, data, extraction, graph, onnx
 from graph_vs_agentic_rag.data import Passage
 from graph_vs_agentic_rag.graph import Graph
 from graph_vs_agentic_rag.index import Index
@@ -20,26 +20,34 @@ class Library:
         return self.index.passages[self.index.number[passage_id]]
 
 
-def build() -> dict:
-    """Build index and graph from the downloaded passages. Returns the cost of each."""
+def build(extract: str = "rules") -> dict:
+    """Build index and graph from the downloaded passages. Returns what each of them cost."""
     passages = data.passages()
+    onnx.embed("load the model before the clock starts")
     start = time.perf_counter()
     index = Index(passages)
     np.save(config.DATA / "vectors.npy", index.vectors)
     built = time.perf_counter()
-    graph.save(graph.extract(passages), config.DATA / "graph.json")
-    net = Graph(index, graph.load(config.DATA / "graph.json")).net
+    tokens = 0
+    if extract == "model":
+        mentions = {}
+        for p in passages:
+            mentions[p.id], reply = extraction.extract(p)
+            tokens += reply.input_tokens + reply.output_tokens
+    else:
+        mentions = graph.extract(passages)
+    graph.save(mentions, config.DATA / "graph.json")
+    net = Graph(index, mentions).net
     done = time.perf_counter()
-    names = sum(n.startswith("name:") for n in net)
     cost = {
         "passages": len(passages),
         "index_seconds": round(built - start, 1),
         "index_bytes": (config.DATA / "vectors.npy").stat().st_size,
         "graph_seconds": round(done - built, 1),
         "graph_bytes": (config.DATA / "graph.json").stat().st_size,
-        "graph_names": names,
+        "graph_names": sum(n.startswith("name:") for n in net),
         "graph_edges": net.number_of_edges(),
-        "graph_tokens": 0,
+        "graph_tokens": tokens,
     }
     (config.DATA / "build.json").write_text(json.dumps(cost, indent=1) + "\n", encoding="utf-8")
     return cost

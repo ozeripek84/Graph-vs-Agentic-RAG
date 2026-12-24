@@ -33,11 +33,13 @@ class Completion:
         return (self.input_tokens * price_in + self.output_tokens * price_out) / 1e6
 
 
-def complete(system: str, message: str, schema: dict | None = None, seed: int = 0) -> Completion:
-    """schema: the answer must be JSON of this shape."""
+def complete(
+    system: str, message: str, schema: dict | None = None, seed: int = 0, limit: int = 300
+) -> Completion:
+    """schema: the answer must be JSON of this shape. limit: output tokens, for a local model."""
     if config.LLM_PROVIDER == "anthropic":
         return _anthropic(system, message, schema)
-    return _openai(system, message, schema, seed)
+    return _openai(system, message, schema, seed, limit)
 
 
 @lru_cache(maxsize=1)
@@ -63,7 +65,7 @@ def _anthropic(system: str, message: str, schema: dict | None) -> Completion:
         )
     except anthropic.APIError as e:
         raise LLMError(f"Claude API: {e}") from e
-    # A refusal or a cut-off is handled by the agent, so no fallback model is configured.
+    # A refusal or a cut-off is handled by the caller, so no fallback model is configured.
     if response.stop_reason != "end_turn":
         raise LLMError(f"the model stopped early ({response.stop_reason})")
     text = "".join(block.text for block in response.content if block.type == "text")
@@ -77,7 +79,7 @@ def _openai_client():
     return openai.OpenAI(base_url=config.OPENAI_BASE_URL, api_key=config.OPENAI_API_KEY)
 
 
-def _openai(system: str, message: str, schema: dict | None, seed: int) -> Completion:
+def _openai(system: str, message: str, schema: dict | None, seed: int, limit: int) -> Completion:
     import openai
 
     create = partial(
@@ -90,7 +92,7 @@ def _openai(system: str, message: str, schema: dict | None, seed: int) -> Comple
         create = partial(create, response_format={"type": "json_schema", "json_schema": shape})
     try:
         try:
-            response = create(max_tokens=300, temperature=0.3, seed=seed)
+            response = create(max_tokens=limit, temperature=0.3, seed=seed)
         except openai.BadRequestError:  # some hosted models reject these settings
             response = create()
     except openai.OpenAIError as e:

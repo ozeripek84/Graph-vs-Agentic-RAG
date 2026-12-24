@@ -17,8 +17,11 @@ class Hit(BaseModel):
     snippet: str
 
 
-class Neighbour(Hit):
+class Neighbour(BaseModel):
+    id: str
+    title: str
     shared_name: str
+    sentence: str
 
 
 class Text(BaseModel):
@@ -55,12 +58,13 @@ def build_server(library: Library, graph: bool = True) -> MCPServer:
         @server.tool(annotations=READ_ONLY)
         def graph_neighbors(node: str, query: str, k: int = 5) -> list[Neighbour]:
             """Passages linked in the knowledge graph to a passage id or to a name, through a name
-            that both contain. Those closest to the query come first. Only reads, changes nothing.
+            that both contain, with the sentence that has it. Those closest to the query come
+            first. Only reads, changes nothing.
             """
             linked = library.graph.neighbours(node, query, max(1, min(k, 20)))
             return [
-                Neighbour(id=p.id, title=p.title, snippet=p.text[:SNIPPET], shared_name=name)
-                for p, name in linked
+                Neighbour(id=p.id, title=p.title, shared_name=name, sentence=sentence)
+                for p, name, sentence in linked
             ]
 
     return server
