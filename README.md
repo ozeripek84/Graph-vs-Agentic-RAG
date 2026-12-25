@@ -19,7 +19,7 @@ flowchart LR
 
 ## Results
 
-In short: for questions that join two facts, GraphRAG and the agent both find clearly more of the needed passages than one plain search, and they are about equal. For three and four facts, neither is clearly better than plain RAG. Giving the graph to the agent as well adds nothing here.
+In short: for questions that join two facts, GraphRAG and the agent both find clearly more of the needed passages than one plain search, and they are about equal. For three and four facts, neither is clearly better than plain RAG. Giving the graph to the agent as well adds nothing measurable. With a 4B model that reads the passages, the same picture shows in the answers.
 
 150 questions from [MuSiQue](https://github.com/StonyBrookNLP/musique) that have an answer and 40 that have none, over one shared collection of 4,452 passages. All systems hand exactly 8 passages to the same prompt. The settings were fixed on 56 other questions before the test questions were run.
 
@@ -46,6 +46,8 @@ No language model is involved here: the agent follows fixed rules.
 
 The graph tool changed the passages of the agent in 92 of 150 questions. It found more supporting passages in 2 of them and fewer in 2.
 The agent without the graph stopped before its step limit in 24 questions, and in 10 of these a supporting passage was still missing.
+
+Measured on: Apple M1 laptop, 8 GB. The 8-bit embedding model gives slightly different numbers on another kind of processor. On a GitHub machine (x64), 568 of 1,520 searches brought at least one other passage, but only 78 changed which supporting passages were found. The four systems found 60%, 66%, 67%, 67% there, in the order of the table.
 <!-- differences:end -->
 
 ### When to use which
@@ -53,21 +55,39 @@ The agent without the graph stopped before its step limit in 24 questions, and i
 <!-- choice:start -->
 | Situation | Take | Measured here |
 | --- | --- | --- |
-| Questions join two facts | GraphRAG or an agent; either is better than plain RAG | 81% and 80% against 67% |
+| Questions join two facts | GraphRAG or an agent; either is better than plain RAG | passages found: 81% and 80% against 67%; exact answers of the 4B model: 37% and 37% against 25% |
 | Questions join three or four facts | No clear difference here, so the cheapest: plain RAG | 3 hops: plain 61%, graph 56%, agent 59% · 4 hops: plain 49%, graph 46%, agent 52% |
-| You already have an agent that searches again | Leave the graph out | 67% against 67% with and without it |
+| You already have an agent that searches again | Leave the graph out | passages found: 67% against 67% without it; exact answers of the 4B model: 27% against 26% |
 | The texts change often, or only a model can extract the facts | Agent | nothing to rebuild; a graph by the model costs 1.9 million tokens |
-| Only a very small model can plan the steps | Fixed rules for the steps, or GraphRAG | passages found: 62% with the model as planner, 67% with rules |
+| A small model could plan the steps | Fixed rules for the steps | 4B model: 23% exact answers against 26% with rules, for 1.9 times the tokens; 0.5B model: 62% of the passages found against 67% |
 <!-- choice:end -->
 
 This holds for this collection, these questions and these simple versions of each method. It is not a general ranking.
 
-### Answers of a small local model
+### Answers
 
-`qwen2.5:0.5b` runs on a laptop without a graphics card and is **a small local model**: these numbers say little about what a strong model would answer from the same passages. Not measured: any strong model. The command for it is ready, see [Bring your own model](#bring-your-own-model).
+Two open models read the same passages with the same prompt: `qwen3.5:4b` on GitHub's free machines, without thinking, and `qwen2.5:0.5b` on a laptop. Both are small. Not measured: any strong hosted model. The command for it is ready, see [Bring your own model](#bring-your-own-model).
 
 <!-- answers:start -->
-| Exact answers in % | Mean of three runs (lowest–highest) | 2 hops | 3 hops | 4 hops | Against plain RAG [95% interval] | Word overlap (F1) | Made-up answers to questions without one |
+| Exact answers in %, `qwen3.5:4b` | Mean of three runs (lowest–highest) | 2 hops | 3 hops | 4 hops | Against plain RAG [95% interval] | Word overlap (F1) | Made-up answers to questions without one |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Plain RAG, one search | 20.0 (19.3–20.7) | 24.5 | 24.0 | 4.2 |  | 26.6 (25.9–27.5) | 18 of 40 |
+| GraphRAG, one search | 22.9 (21.3–24.0) | 36.8 | 13.3 | 8.3 | +2.9 [-3.1, +9.1] | 30.9 (28.7–32.3) | 16 of 40 |
+| Agent, search | 26.4 (23.3–28.0) | 37.3 | 20.0 | 13.5 | +6.4 [+1.1, +11.8] | 33.9 (32.4–35.2) | 17 of 40 |
+| Agent, search and graph | 27.3 (25.3–29.3) | 38.2 | 20.7 | 14.6 | +7.3 [+2.0, +12.9] | 35.1 (33.4–37.1) | 17 of 40 |
+| Agent, search; the model plans | 23.3 (21.3–24.7) | 27.5 | 21.3 | 17.7 | +3.3 [-0.4, +7.3] | 30.6 (28.5–32.2) | 18 of 40 |
+| Agent, search and graph; the model plans | 26.0 (22.0–29.3) | 33.8 | 24.7 | 11.5 | +6.0 [+1.3, +10.9] | 33.8 (30.1–36.4) | 18 of 40 |
+| *All supporting passages given, no search needed* | 41.8 (37.3–44.7) | 40.7 | 45.3 | 38.5 | +21.8 [+15.1, +28.4] | 52.8 (51.2–53.7) | 16 of 40 |
+
+With this model, better passages do become better answers. For two hops, GraphRAG gains +12.3 [+2.5, +22.5] points on plain RAG and the agent +12.7 [+5.4, +21.1]. Over all questions only the agents are clearly ahead; for three hops, GraphRAG is rather behind: -10.7 [-21.3, +0.0].
+
+Adding the graph to the agent that follows rules changes +0.9 [-0.9, +2.9] points. If the model plans the steps, the graph tool brings +2.7 [-1.1, +6.4] points, and +6.4 [+1.0, +12.7] for two hops: a hint, not a result, because it is one of many comparisons and the planning model does not beat the rules in any case.
+
+The last row shows what is left to gain: with all supporting passages in the prompt the model gets 45% right for three hops and 39% for four, where the best system reaches 25% and 18%. For long chains, the search is still the bottleneck.
+<!-- answers:end -->
+
+<!-- answers_small:start -->
+| Exact answers in %, `qwen2.5:0.5b` | Mean of three runs (lowest–highest) | 2 hops | 3 hops | 4 hops | Against plain RAG [95% interval] | Word overlap (F1) | Made-up answers to questions without one |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | Plain RAG, one search | 3.8 (2.0–5.3) | 4.9 | 2.7 | 3.1 |  | 8.0 (7.2–8.8) | 35 of 40 |
 | GraphRAG, one search | 4.4 (4.0–4.7) | 3.9 | 4.0 | 6.2 | +0.7 [-2.2, +3.6] | 9.6 (9.1–10.0) | 33 of 40 |
@@ -77,23 +97,25 @@ This holds for this collection, these questions and these simple versions of eac
 | Agent, search and graph; the model plans | 3.3 (0.7–5.3) | 4.4 | 4.0 | 0.0 | -0.4 [-2.4, +1.3] | 7.1 (5.7–8.6) | 34 of 40 |
 | *All supporting passages given, no search needed* | 9.8 (9.3–10.7) | 10.3 | 6.7 | 13.5 | +6.0 [+2.7, +9.8] | 15.7 (15.0–16.2) | 35 of 40 |
 
-The reader is the bottleneck, not the search: with every supporting passage in the prompt, this model still gets only 9.8% exactly right (a row that was added after the test, to explain the low scores). None of the systems differs from plain RAG by more than chance, so this table does not rank them. The model did better on the development questions (13.6% with plain RAG, 22.7% with all supporting passages). The same code gave the same scores there again after the test, so the test questions are harder for it.
-<!-- answers:end -->
+With every supporting passage in the prompt, this model still gets only 9.8% exactly right (a row that was added after the test, to explain the low scores). None of the systems differs from plain RAG by more than chance, so this table does not rank them. The model did better on the development questions (13.6% with plain RAG, 22.7% with all supporting passages). The same code gave the same scores there again after the test, so the test questions are harder for it.
+<!-- answers_small:end -->
 
 ### What it costs
 
 <!-- cost:start -->
-| Per question | Model calls | Tokens | Tool calls | Time | Price |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Plain RAG, one search | 1.0 | 1,107 | 1.0 | 1.3 s | $0.00 |
-| GraphRAG, one search | 1.0 | 1,210 | 1.0 | 1.7 s | $0.00 |
-| Agent, search | 1.0 | 1,130 | 3.6 | 1.5 s | $0.00 |
-| Agent, search and graph | 1.0 | 1,133 | 3.6 | 1.0 s | $0.00 |
-| Agent, search; the model plans | 3.2 | 2,604 | 2.2 | 3.4 s | $0.00 |
-| Agent, search and graph; the model plans | 3.2 | 2,747 | 2.3 | 3.9 s | $0.00 |
+| Per question | Model calls, 4B | Model calls, 0.5B | Tokens, 4B | Tokens, 0.5B | Time, 4B | Time, 0.5B |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Plain RAG, one search | 1.0 | 1.0 | 1,108 | 1,107 | 18.0 s | 1.3 s |
+| GraphRAG, one search | 1.0 | 1.0 | 1,211 | 1,210 | 27.7 s | 1.7 s |
+| Agent, search | 1.0 | 1.0 | 1,133 | 1,130 | 23.6 s | 1.5 s |
+| Agent, search and graph | 1.0 | 1.0 | 1,138 | 1,133 | 16.6 s | 1.0 s |
+| Agent, search; the model plans | 2.5 | 3.2 | 2,122 | 2,604 | 46.1 s | 3.4 s |
+| Agent, search and graph; the model plans | 3.3 | 3.2 | 2,765 | 2,747 | 50.3 s | 3.9 s |
+
+Measured with `qwen3.5:4b` on: GitHub Actions, ubuntu-24.04, 4 cores, 16 GB and `qwen2.5:0.5b` on: Apple M1 laptop, 8 GB. No system cost any money.
 <!-- cost:end -->
 
-Times are from a laptop with 8 GB of memory and are a rough guide: the local model server answers faster when a prompt starts like the one before.
+Times are a rough guide: the model server answers faster when a prompt starts like the one before. The times of the 4B model leave out the search, which takes the milliseconds in the first table.
 
 <!-- setup:start -->
 | Built once | Time | Tokens | Size |
@@ -105,7 +127,7 @@ Times are from a laptop with 8 GB of memory and are a rough guide: the local mod
 The last row is a sample of 100 passages scaled to 4,452. In 15 of the 100 the model did not return usable facts.
 <!-- setup:end -->
 
-When has the graph paid for itself? Its cost comes once, the cost of further searches comes with every question.
+When has the graph paid for itself? Its cost comes once, the cost of further searches comes with every question. All with `qwen2.5:0.5b` on the laptop:
 
 <!-- payoff:start -->
 | GraphRAG costs less than the agent | In time after | In tokens after |
@@ -128,7 +150,7 @@ Each control breaks one part on purpose. If the score did not fall, that part wa
 | Agent: its tools fail after the first search | 67% | 61% | -6.2 [-9.6, -3.1] | +0.0 [+0.0, +0.0] |
 | Agent with graph: its tools fail | 67% | 61% | -6.2 [-9.4, -3.2] | +0.0 [+0.0, +0.0] |
 
-If plain RAG gets the passages of another question, its exact answers fall from 4.0% to 0.0%.
+If plain RAG gets the passages of another question, its exact answers fall from 20.0% to 0.0% with `qwen3.5:4b` and from 4.0% to 0.0% with `qwen2.5:0.5b`.
 <!-- controls:end -->
 
 ## Run it
@@ -146,6 +168,7 @@ uv run gva ask "On what date was the performer of Till dom ensamma born?" --syst
 ```bash
 uv run python evals/run.py retrieval     # passages found, about a minute, no language model
 uv run python evals/run.py answers       # three runs, about 2.5 hours on a laptop; can be stopped and resumed
+gh workflow run answers.yml -f split=test -f runs=3 -f parts=12   # the same with qwen3.5:4b on GitHub's machines
 uv run python evals/readme_tables.py     # writes the tables above
 ```
 
@@ -167,6 +190,7 @@ LLM_PROVIDER=openai
 LLM_MODEL=<model name>
 OPENAI_BASE_URL=https://<host>/v1
 OPENAI_API_KEY=<key>
+LLM_EFFORT=none   # only for a model that thinks before it answers
 
 # or Anthropic
 LLM_PROVIDER=anthropic
@@ -174,7 +198,7 @@ LLM_MODEL=claude-opus-5-6
 ANTHROPIC_API_KEY=<key>
 ```
 
-The tables above were measured with `qwen2.5:0.5b`. To measure another model, run `uv run python evals/run.py answers`: with a hosted model it prints an estimate of the cost and stops, and `--yes` starts it. Both provider paths are tested against a local stand-in server, not against the real services.
+The tables above were measured with `qwen3.5:4b` and `qwen2.5:0.5b`. To measure another model, run `uv run python evals/run.py answers`: with a hosted model it prints an estimate of the cost and stops, and `--yes` starts it. Both provider paths are tested against a local stand-in server, not against the real services.
 
 ## Design decisions
 
@@ -192,7 +216,7 @@ The tables above were measured with `qwen2.5:0.5b`. To measure another model, ru
 
 - **The graph as a tool of the agent.** It often changed which passages the agent brought back, but hardly ever how many of the needed ones.
 - **The graph for longer chains.** In one shot it found no more than plain RAG for three and four hops. A likely reason, which I did not test: the walk starts at what the question resembles, and in a long chain the last facts are too far from there.
-- **A small model as planner.** It mostly repeats the first query, and the loop stops it. An example in the prompt did not change that.
+- **A small model as planner.** The 0.5B model mostly repeats the first query, and the loop stops it; an example in the prompt did not change that. The 4B model decides for itself when it has enough, but does not beat the rules either.
 - **The stop rule.** "Every word of the question is explained" is cheap but too trusting: the words can stand in passages that have nothing to do with each other.
 - **Reranking with a cross-encoder** helped a little on the development questions but took far longer than all other steps together, so it was left out.
 - **More follow-ups, or following one chain in depth**, made no clear difference on the development questions.
@@ -204,7 +228,7 @@ Both ask a similar question on a much larger scale, and I read both for this pro
 - [arXiv 2604.09666](https://arxiv.org/abs/2604.09666) compares plain and graph retrieval, each with and without agents. Its conclusion: searching in several steps makes up for part of the missing graph, but the graph keeps an advantage for multi-hop questions, while plain retrieval stays practical for general ones.
 - [arXiv 2606.25656](https://arxiv.org/abs/2606.25656) uses a collection that comes with its own knowledge graph. There the agent with document search only was the best of the agents, and giving it a graph retriever did not help.
 
-What is measured here points the same way as the second paper: an agent that can search again gained nothing from the graph. The advantage of the graph in one shot that the first paper reports shows up here only for questions with two hops.
+What is measured here points the same way as the second paper: an agent that can search again gained nothing measurable from the graph. The advantage of the graph in one shot that the first paper reports shows up here only for questions with two hops.
 
 ## Limits
 
@@ -212,7 +236,7 @@ What is measured here points the same way as the second paper: an agent that can
 - The questions were built by joining single facts, so they favour methods that follow names from text to text.
 - Simple versions of both methods: rule-built names instead of a full entity and relation extraction with summaries, and no trained agent. The cost of a graph built by the model is projected from a sample, and the quality of such a graph was not measured.
 - 32 questions have four hops, too few for a firm statement about them.
-- Not measured: strong models, large collections, agents trained with reinforcement learning, several users at once.
+- Not measured: strong hosted models, large collections, agents trained with reinforcement learning, several users at once.
 
 ## Tools, data and licences
 

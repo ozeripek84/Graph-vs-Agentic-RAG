@@ -6,6 +6,7 @@ uv run python evals/readme_tables.py [--check]
 import json
 import re
 import sys
+from functools import lru_cache
 from math import comb
 from pathlib import Path
 
@@ -16,16 +17,23 @@ from graph_vs_agentic_rag.systems import SYSTEMS
 
 ROOT = Path(__file__).resolve().parents[1]
 RESULTS = ROOT / "evals" / "results"
-ANSWERS = "answers-qwen2.5_0.5b"
+SMALL, BIG = "qwen2.5:0.5b", "qwen3.5:4b"
+SIZES = ("4B", "0.5B")
 PLANNED = {
     "agent+model": "Agent, search; the model plans",
     "agent-graph+model": "Agent, search and graph; the model plans",
 }
+CEILING = {"supporting passages": "*All supporting passages given, no search needed*"}
 HOPS = (2, 3, 4)
 
 
+@lru_cache
 def load(name: str) -> dict:
     return json.loads((RESULTS / f"{name}.json").read_text(encoding="utf-8"))
+
+
+def answers_of(model: str, split: str = "") -> dict:
+    return load(f"answers-{model.replace(':', '_')}{split}")
 
 
 def table(head: list[str], rows: list[list]) -> str:
@@ -55,9 +63,9 @@ def exact_test(a: int, b: int) -> str:
 # --- which passages are found ---
 
 
-def found(system: str, hops: int = 0) -> np.ndarray:
+def found(system: str, hops: int = 0, file: str = "retrieval") -> np.ndarray:
     """Share of the supporting passages that a system found, for each answerable question."""
-    rows = [r for r in load("retrieval")["rows"] if r["answerable"] and hops in (0, r["hops"])]
+    rows = [r for r in load(file)["rows"] if r["answerable"] and hops in (0, r["hops"])]
     return np.array([np.mean(r["systems"][system]["found"]) for r in rows])
 
 
@@ -135,7 +143,28 @@ def differences() -> str:
         + f"\n\nThe graph tool changed the passages of the agent in {changed} of {len(pairs)} "
         f"questions. It found more supporting passages in {helped} of them and fewer in {hurt}.\n"
         f"The agent without the graph stopped before its step limit in {len(early)} questions, and "
-        f"in {sum(not all(f) for f in early)} of these a supporting passage was still missing."
+        f"in {sum(not all(f) for f in early)} of these a supporting passage was still missing.\n\n"
+        f"{elsewhere()}"
+    )
+
+
+def elsewhere() -> str:
+    """The same measurement on another processor."""
+    here, there = (load(f)["rows"] for f in ("retrieval", "retrieval-x64"))
+    pairs = [
+        (a["systems"][s], b["systems"][s])
+        for a, b in zip(here, there, strict=True)
+        for s in a["systems"]
+    ]
+    lists = sum(set(a["passages"]) != set(b["passages"]) for a, b in pairs)
+    changed = sum(a["found"] != b["found"] for a, b in pairs)
+    shares = ", ".join(percent(found(s, file="retrieval-x64").mean()) for s in SYSTEMS)
+    return (
+        f"Measured on: {load('retrieval')['machine']}. The 8-bit embedding model gives slightly "
+        "different numbers on another kind of processor. On a GitHub machine (x64), "
+        f"{lists:,} of {len(pairs):,} searches brought at least one other passage, but only "
+        f"{changed} changed which supporting passages were found. The four systems found "
+        f"{shares} there, in the order of the table."
     )
 
 
@@ -158,102 +187,146 @@ def controls() -> str:
             ]
         )
     head = ["Control", "Before", "After", "Change in points", "Against plain RAG"]
-    result = load(ANSWERS)
-    right = [r for r in result["rows"] if r["answerable"] and r["run"] == 0]
-    score = {
-        s: np.mean([r["exact"] for r in right if r["system"] == s])
-        for s in ("plain", "wrong passages")
-    }
+    lines = [
+        f"{100 * runs(model, 'plain', 'exact')[0].mean():.1f}% to "
+        f"{100 * runs(model, 'wrong passages', 'exact')[0].mean():.1f}% with `{model}`"
+        for model in (BIG, SMALL)
+    ]
     return (
         table(head, rows)
         + "\n\nIf plain RAG gets the passages of another question, its exact answers fall from "
-        f"{100 * score['plain']:.1f}% to {100 * score['wrong passages']:.1f}%."
+        + " and from ".join(lines)
+        + "."
     )
 
 
-# --- answers of the small model ---
+# --- answers ---
 
 
-def runs(system: str, field: str, hops: int = 0, answerable: bool = True) -> np.ndarray:
+def runs(
+    model: str, system: str, field: str, hops: int = 0, answerable: bool = True, split: str = ""
+) -> np.ndarray:
     """One row per run, one column per question."""
-    result = load(ANSWERS)
+    result = answers_of(model, split)
     rows = [
         r
         for r in result["rows"]
         if r["system"] == system and r["answerable"] == answerable and hops in (0, r["hops"])
     ]
-    return np.array([[r[field] for r in rows if r["run"] == n] for n in range(result["runs"])])
+    each = [[r[field] for r in rows if r["run"] == n] for n in range(result["runs"])]
+    return np.array([run for run in each if run])
 
 
-def spread(system: str, field: str) -> str:
-    each = 100 * runs(system, field).mean(axis=1)
+def spread(model: str, system: str, field: str) -> str:
+    each = 100 * runs(model, system, field).mean(axis=1)
     return f"{each.mean():.1f} ({each.min():.1f}–{each.max():.1f})"
 
 
-def answers() -> str:
+def answer_table(model: str) -> str:
     rows = []
-    ceiling = {"supporting passages": "*All supporting passages given, no search needed*"}
-    for system, name in (SYSTEMS | PLANNED | ceiling).items():
-        made_up = (1 - runs(system, "not_found", answerable=False)).sum(axis=1)
-        change = (runs(system, "exact").mean(axis=0) - runs("plain", "exact").mean(axis=0)) * 1.0
+    plain = runs(model, "plain", "exact").mean(axis=0)
+    unanswered = runs(model, "plain", "exact", answerable=False).shape[1]
+    for system, name in (SYSTEMS | PLANNED | CEILING).items():
+        made_up = (1 - runs(model, system, "not_found", answerable=False)).sum(axis=1)
+        exact = runs(model, system, "exact")
         rows.append(
             [
                 name,
-                spread(system, "exact"),
-                *(f"{100 * runs(system, 'exact', h).mean():.1f}" for h in HOPS),
-                "" if system == "plain" else points(change),
-                spread(system, "f1"),
-                f"{made_up.mean():.0f} of {runs(system, 'exact', answerable=False).shape[1]}",
+                spread(model, system, "exact"),
+                *(f"{100 * runs(model, system, 'exact', h).mean():.1f}" for h in HOPS),
+                "" if system == "plain" else points(exact.mean(axis=0) - plain),
+                spread(model, system, "f1"),
+                f"{made_up.mean():.0f} of {unanswered}",
             ]
         )
     head = [
-        "Exact answers in %",
+        f"Exact answers in %, `{model}`",
         "Mean of three runs (lowest–highest)",
         *(f"{h} hops" for h in HOPS),
         "Against plain RAG [95% interval]",
         "Word overlap (F1)",
         "Made-up answers to questions without one",
     ]
-    best = 100 * runs("supporting passages", "exact").mean()
-    dev = [r for r in load(f"{ANSWERS}-dev")["rows"] if r["answerable"]]
+    return table(head, rows)
+
+
+def gain(a: str, b: str, hops: int = 0, model: str = BIG) -> str:
+    """Exact answers of a minus b, in points."""
+    one, other = (runs(model, s, "exact", hops).mean(axis=0) for s in (a, b))
+    return points(one - other)
+
+
+def exact(system: str, hops: int = 0, model: str = BIG) -> str:
+    return percent(runs(model, system, "exact", hops).mean())
+
+
+def answers() -> str:
+    return (
+        answer_table(BIG)
+        + "\n\nWith this model, better passages do become better answers. For two hops, GraphRAG "
+        f"gains {gain('graph', 'plain', 2)} points on plain RAG and the agent "
+        f"{gain('agent', 'plain', 2)}. Over all questions only agents are ahead by more than "
+        "chance, and not each of them; "
+        f"for three hops, GraphRAG is rather behind: {gain('graph', 'plain', 3)}.\n\n"
+        "Adding the graph to the agent that follows rules changes "
+        f"{gain('agent-graph', 'agent')} points. If the model plans the steps, the graph tool "
+        f"brings {gain('agent-graph+model', 'agent+model')} points, and "
+        f"{gain('agent-graph+model', 'agent+model', 2)} for two hops. That is a hint, not a result: "
+        "it is one of many comparisons, and overall the planning model is not better than the "
+        "rules.\n\n"
+        "The last row shows what is left to gain: with all supporting passages in the prompt the "
+        f"model gets {exact('supporting passages', 3)} right for three hops and "
+        f"{exact('supporting passages', 4)} for four, where the best system reaches "
+        f"{best(3)} and {best(4)}. For long chains, the search is still the bottleneck."
+    )
+
+
+def best(hops: int) -> str:
+    return max((exact(s, hops) for s in SYSTEMS | PLANNED), key=lambda x: int(x[:-1]))
+
+
+def answers_small() -> str:
+    best = 100 * runs(SMALL, "supporting passages", "exact").mean()
     plain, given = (
-        100 * np.mean([r["exact"] for r in dev if r["system"] == s])
-        for s in ("plain", "supporting passages")
+        100 * runs(SMALL, s, "exact", split="-dev").mean() for s in ("plain", "supporting passages")
     )
     return (
-        table(head, rows)
-        + "\n\nThe reader is the bottleneck, not the search: with every supporting passage in the "
-        f"prompt, this model still gets only {best:.1f}% exactly right (a row that was added after "
-        "the test, to explain the low scores). None of the systems differs from plain RAG by more "
-        "than chance, so this table does not rank them. The model did better on the development "
-        f"questions ({plain:.1f}% with plain RAG, {given:.1f}% with all supporting passages). The "
-        "same code gave the same scores there again after the test, so the test questions are "
-        "harder for it."
+        answer_table(SMALL)
+        + "\n\nWith every supporting passage in the prompt, this model still gets only "
+        f"{best:.1f}% exactly right (a row that was added after the test, to explain the low "
+        "scores). None of the systems differs from plain RAG by more than chance, so this table "
+        "does not rank them. The model did better on the development questions "
+        f"({plain:.1f}% with plain RAG, {given:.1f}% with all supporting passages). The same code "
+        "gave the same scores there again after the test, so the test questions are harder for it."
     )
 
 
 # --- cost ---
 
 
-def mean_cost(system: str, field: str) -> float:
-    rows = [r[field] for r in load(ANSWERS)["rows"] if r["system"] == system]
+def mean_cost(model: str, system: str, field: str) -> float:
+    rows = [r[field] for r in answers_of(model)["rows"] if r["system"] == system]
     return float(np.mean(rows))
 
 
 def cost() -> str:
     rows = [
-        [
-            name,
-            f"{mean_cost(system, 'model_calls'):.1f}",
-            f"{mean_cost(system, 'tokens'):,.0f}",
-            f"{mean_cost(system, 'calls'):.1f}",
-            f"{mean_cost(system, 'seconds'):.1f} s",
-            f"${mean_cost(system, 'usd'):.2f}",
+        [name]
+        + [
+            f"{mean_cost(model, system, field):{form}}{unit}"
+            for field, form, unit in (
+                ("model_calls", ".1f", ""),
+                ("tokens", ",.0f", ""),
+                ("seconds", ".1f", " s"),
+            )
+            for model in (BIG, SMALL)
         ]
         for system, name in (SYSTEMS | PLANNED).items()
     ]
-    head = ["Per question", "Model calls", "Tokens", "Tool calls", "Time", "Price"]
-    return table(head, rows)
+    head = ["Per question"]
+    head += [f"{what}, {size}" for what in ("Model calls", "Tokens", "Time") for size in SIZES]
+    places = " and ".join(f"`{m}` on: {answers_of(m)['machine']}" for m in (BIG, SMALL))
+    return table(head, rows) + f"\n\nMeasured with {places}. No system cost any money."
 
 
 def by_model() -> tuple[float, float]:
@@ -290,8 +363,8 @@ def payoff() -> str:
     """After how many questions has a graph cost less than an agent that searches again?"""
     build = load("retrieval")["build"]
     tokens, hours = by_model()
-    planning = mean_cost("agent+model", "tokens") - mean_cost("graph", "tokens")
-    waiting = mean_cost("agent+model", "seconds") - mean_cost("graph", "seconds")
+    planning = mean_cost(SMALL, "agent+model", "tokens") - mean_cost(SMALL, "graph", "tokens")
+    waiting = mean_cost(SMALL, "agent+model", "seconds") - mean_cost(SMALL, "graph", "seconds")
     faster = per_question("agent", "seconds") - per_question("graph", "seconds")
 
     def after(once: float, saved: float) -> str:
@@ -331,8 +404,10 @@ def choice() -> str:
         [
             "Questions join two facts",
             "GraphRAG or an agent; either is better than plain RAG",
-            f"{percent(found('graph', 2).mean())} and {percent(found('agent', 2).mean())} "
-            f"against {percent(found('plain', 2).mean())}",
+            f"passages found: {percent(found('graph', 2).mean())} and "
+            f"{percent(found('agent', 2).mean())} against {percent(found('plain', 2).mean())}; "
+            f"exact answers of the 4B model: {exact('graph', 2)} and {exact('agent', 2)} "
+            f"against {exact('plain', 2)}",
         ],
         [
             "Questions join three or four facts",
@@ -346,7 +421,8 @@ def choice() -> str:
         [
             "You already have an agent that searches again",
             "Leave the graph out",
-            f"{both('agent-graph', 'agent')} with and without it",
+            f"passages found: {both('agent-graph', 'agent')} without it; exact answers of the 4B "
+            f"model: {exact('agent-graph')} against {exact('agent')}",
         ],
         [
             "The texts change often, or only a model can extract the facts",
@@ -354,22 +430,28 @@ def choice() -> str:
             f"nothing to rebuild; a graph by the model costs {tokens / 1e6:.1f} million tokens",
         ],
         [
-            "Only a very small model can plan the steps",
-            "Fixed rules for the steps, or GraphRAG",
-            f"passages found: {percent(planned_recall('agent+model'))} with the model as planner, "
-            f"{percent(found('agent').mean())} with rules",
+            "A small model could plan the steps",
+            "Fixed rules for the steps: no worse, and cheaper",
+            f"4B model: {exact('agent+model')} exact answers against {exact('agent')} with rules, "
+            f"for {mean_cost(BIG, 'agent+model', 'tokens') / mean_cost(BIG, 'agent', 'tokens'):.1f}"
+            f" times the tokens; 0.5B model: {percent(planned_recall(SMALL, 'agent+model'))} of "
+            f"the passages found against {percent(found('agent').mean())}",
         ],
     ]
     lines = [["Situation", "Take", "Measured here"], ["---"] * 3, *rows]
     return "\n".join("| " + " | ".join(row) + " |" for row in lines)
 
 
-def planned_recall(system: str) -> float:
-    rows = [r for r in load(ANSWERS)["rows"] if r["system"] == system and r["answerable"]]
-    return float(np.mean([np.mean(r["found"]) for r in rows]))
+def planned_recall(model: str, system: str) -> float:
+    return float(np.mean([np.mean(f) for f in found_by_planner(model, system)]))
 
 
-TABLES = (evidence, differences, controls, answers, cost, setup, payoff, choice)
+def found_by_planner(model: str, system: str) -> list[list[bool]]:
+    rows = answers_of(model)["rows"]
+    return [r["found"] for r in rows if r["system"] == system and r["answerable"]]
+
+
+TABLES = (evidence, differences, controls, answers, answers_small, cost, setup, payoff, choice)
 
 
 def main() -> None:
