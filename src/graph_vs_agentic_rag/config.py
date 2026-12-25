@@ -21,4 +21,5 @@ LLM_MODEL = os.getenv("LLM_MODEL") or (
     "claude-opus-5-6" if LLM_PROVIDER == "anthropic" else "qwen2.5:0.5b"
 )
 OPENAI_BASE_URL = os.getenv("OPENAI_BASE_URL") or "http://localhost:11434/v1"
+LLM_EFFORT = os.getenv("LLM_EFFORT")  # OpenAI-compatible models that think: "none", "low", ...
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY") or "ollama"

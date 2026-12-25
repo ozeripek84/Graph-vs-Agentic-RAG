@@ -4,6 +4,9 @@ uv run python evals/run.py retrieval            which passages are found; no lan
 uv run python evals/run.py extraction           what a graph built by the model would cost
 uv run python evals/run.py answers              answers, three runs; can be stopped and resumed
 
+`answers` gives every model the passages that `retrieval` saved, so all models read the same texts.
+Only an agent whose steps are chosen by the model searches again.
+
 --split dev uses the development questions. With a hosted model, an estimate of the cost is printed
 first, and the run starts only with --yes.
 """
@@ -12,6 +15,8 @@ import argparse
 import asyncio
 import json
 import logging
+import os
+import platform
 import random
 import statistics
 import time
@@ -25,6 +30,8 @@ from graph_vs_agentic_rag.systems import SYSTEMS, Systems
 
 RESULTS = Path(__file__).parent / "results"
 RUNS = config.ROOT / "runs"
+HERE = f"{platform.system()} {platform.machine()}, {os.cpu_count()} cores"
+MACHINE = os.getenv("MACHINE") or HERE  # where the numbers come from
 PLANNED = {"agent+model": "agent", "agent-graph+model": "agent-graph"}  # the model chooses steps
 
 
@@ -88,7 +95,7 @@ async def retrieval(questions: list[data.Question]) -> dict:
             row["systems"] = {label: row["systems"][label] for label, _, _ in plan}
             rows.append(row)
     build = json.loads((config.DATA / "build.json").read_text(encoding="utf-8"))
-    return {"budget": agent.BUDGET, "build": build, "rows": rows}
+    return {"budget": agent.BUDGET, "machine": MACHINE, "build": build, "rows": rows}
 
 
 def extraction_sample(size: int = 100) -> dict:
@@ -106,6 +113,7 @@ def extraction_sample(size: int = 100) -> dict:
         usd += reply.cost_usd
     return {
         "model": config.LLM_MODEL,
+        "machine": MACHINE,
         "sample": size,
         "failed": failed,
         "passages": len(data.passages()),
@@ -123,7 +131,19 @@ def forecast(questions: int, runs: int) -> tuple[int, int, int]:
     return calls + steps, calls * 1200 + steps * 1000, calls * 20 + steps * 50
 
 
-async def answers(questions: list[data.Question], runs: int, path: Path) -> dict:
+async def answers(
+    questions: list[data.Question],
+    runs: int,
+    path: Path,
+    saved: dict,
+    part: tuple[int, int] = (1, 1),
+) -> dict:
+    """saved: question id -> passages of each system. part (2, 5): the second fifth of the work."""
+
+    def replay(q: data.Question, system: str) -> Trace:
+        found = saved[q.id][system]
+        return Trace(list(found["passages"]), [{}] * found["calls"], "saved search")
+
     done = {}
     if path.exists():
         for line in path.read_text(encoding="utf-8").splitlines():
@@ -136,21 +156,23 @@ async def answers(questions: list[data.Question], runs: int, path: Path) -> dict
         with path.open("a", encoding="utf-8") as log:
             for run in range(runs):
                 for number, q in enumerate(questions):
+                    if number % part[1] != part[0] - 1:
+                        continue
                     for name in turn(plan, number + run):
                         if (q.id, name, run) in done or (name == "wrong passages" and run):
                             continue
                         start = time.perf_counter()
                         if name == "wrong passages":
-                            trace = await systems.retrieve("plain", others[number].text)
+                            trace = replay(others[number], "plain")
                         elif name == "supporting passages":  # the best that any search could do
-                            trace = await systems.retrieve("plain", q.text)
+                            trace = replay(q, "plain")
                             rest = [p for p in trace.passages if p not in q.support]
                             trace.passages = (q.support + rest)[: agent.BUDGET]
                         elif name in PLANNED:
                             choose = agent.by_model(seed=run)
                             trace = await systems.retrieve(PLANNED[name], q.text, choose)
                         else:
-                            trace = await systems.retrieve(name, q.text)
+                            trace = replay(q, name)
                         row = {"id": q.id, "hops": q.hops, "answerable": bool(q.answers)}
                         row |= {"system": name, "run": run} | answered(systems, q, trace, run)
                         row["seconds"] = round(time.perf_counter() - start, 2)
@@ -161,7 +183,7 @@ async def answers(questions: list[data.Question], runs: int, path: Path) -> dict
     rows = sorted(done.values(), key=lambda r: (r["run"], order[r["id"]], plan.index(r["system"])))
     for row in rows:
         del row["answer"]  # may quote a passage; the words stay in the log
-    return {"model": config.LLM_MODEL, "runs": runs, "rows": rows}
+    return {"model": config.LLM_MODEL, "machine": MACHINE, "runs": runs, "rows": rows}
 
 
 def answered(systems: Systems, q: data.Question, trace: Trace, seed: int) -> dict:
@@ -211,6 +233,7 @@ def main() -> None:
     parser.add_argument("what", choices=["retrieval", "extraction", "answers"])
     parser.add_argument("--split", choices=["dev", "test"], default="test")
     parser.add_argument("--runs", type=int, default=3)
+    parser.add_argument("--part", default="1/1", help="2/5: the second fifth of the questions")
     parser.add_argument("--yes", action="store_true", help="start a run with a paid model")
     args = parser.parse_args()
     logging.getLogger("httpx2").setLevel(logging.WARNING)
@@ -224,7 +247,12 @@ def main() -> None:
     llm.confirm(args.yes, *forecast(len(questions), args.runs))
     model = config.LLM_MODEL.replace("/", "_").replace(":", "_")
     log = RUNS / f"answers-{model}{suffix}.jsonl"
-    result = asyncio.run(answers(questions, args.runs, log))
+    saved = json.loads((RESULTS / f"retrieval{suffix}.json").read_text(encoding="utf-8"))["rows"]
+    passages = {row["id"]: row["systems"] for row in saved}
+    part = tuple(int(n) for n in args.part.split("/"))
+    result = asyncio.run(answers(questions, args.runs, log, passages, part))
+    if part[1] > 1:
+        return  # the rows are in the log; put all logs together and run again to save the result
     summary(result["rows"])
     save(f"answers-{model}{suffix}", result)
 

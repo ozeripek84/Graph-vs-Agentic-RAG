@@ -39,6 +39,32 @@ def test_retrieval_measures_every_system_and_control():
             assert row["systems"][name]["passages"] == row["systems"]["plain"]["passages"]
 
 
+def passages() -> dict:
+    rows = asyncio.run(evals.retrieval(QUESTIONS))["rows"]
+    return {row["id"]: row["systems"] for row in rows}
+
+
+def test_parts_together_are_the_whole(monkeypatch, tmp_path):
+    seen = []
+
+    def answered(systems, q, trace, seed):
+        seen.append((q.id, tuple(trace.passages)))
+        return {"answer": ""}
+
+    async def retrieve(self, name, question, choose):
+        return evals.Trace()
+
+    monkeypatch.setattr(evals, "answered", answered)
+    saved = passages()
+    monkeypatch.setattr(systems.Systems, "retrieve", retrieve)
+    whole = asyncio.run(evals.answers(QUESTIONS, 1, tmp_path / "a", saved))["rows"]
+    in_one, seen[:] = sorted(seen), []
+    for part in ((1, 2), (2, 2)):
+        rows = asyncio.run(evals.answers(QUESTIONS, 1, tmp_path / "b", saved, part))["rows"]
+    assert sorted(seen) == in_one
+    assert [(r["id"], r["system"]) for r in rows] == [(r["id"], r["system"]) for r in whole]
+
+
 def test_answers_are_scored_and_a_stopped_run_goes_on(monkeypatch, tmp_path):
     asked = []
 
@@ -53,8 +79,8 @@ def test_answers_are_scored_and_a_stopped_run_goes_on(monkeypatch, tmp_path):
     monkeypatch.setattr(llm, "complete", complete)
     monkeypatch.setattr(systems.Systems.__init__, "__defaults__", (complete,))
     monkeypatch.setattr(evals.agent.by_model, "__defaults__", (0, complete))
-    log = tmp_path / "log.jsonl"
-    result = asyncio.run(evals.answers(QUESTIONS, 2, log))
+    log, saved = tmp_path / "log.jsonl", passages()
+    result = asyncio.run(evals.answers(QUESTIONS, 2, log, saved))
     rows = result["rows"]
     assert len(rows) == 3 * (7 * 2 + 1)  # six systems and the ceiling twice, one control once
     assert sum(r["stopped"].startswith("model error") for r in rows) == 1
@@ -67,7 +93,7 @@ def test_answers_are_scored_and_a_stopped_run_goes_on(monkeypatch, tmp_path):
     calls = len(asked)
     lines = log.read_text(encoding="utf-8").splitlines()
     log.write_text("\n".join(lines[:-2]) + "\n", encoding="utf-8")
-    again = asyncio.run(evals.answers(QUESTIONS, 2, log))["rows"]
+    again = asyncio.run(evals.answers(QUESTIONS, 2, log, saved))["rows"]
     assert len(again) == len(rows) and len(asked) == calls + 2
 
 

@@ -80,6 +80,15 @@ def test_openai_compatible(provider, server):
     assert body["response_format"]["json_schema"]["schema"] == SCHEMA
 
 
+def test_effort_is_sent_only_if_it_is_set(server, monkeypatch):
+    seen = server("ollama", "some-model", (200, chat("a")), (200, chat("b")))
+    llm.complete("system", "message")
+    monkeypatch.setattr(config, "LLM_EFFORT", "none")
+    llm.complete("system", "message")
+    assert "reasoning_effort" not in seen[0][1]
+    assert seen[1][1]["reasoning_effort"] == "none"
+
+
 def test_openai_compatible_endpoint_that_rejects_the_settings(server):
     error = {"error": {"message": "temperature is not supported"}}
     seen = server("openai", "some-model", (400, error), (200, chat("hello")))

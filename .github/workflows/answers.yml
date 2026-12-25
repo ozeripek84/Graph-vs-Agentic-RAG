@@ -1,0 +1,117 @@
+# The long measurement with a bigger open model, on GitHub's own machines. Started by hand:
+#   gh workflow run answers.yml -f split=dev
+# Every part answers its share of the questions; the last job puts the logs together and writes the
+# file for evals/results.
+name: Measure answers
+on:
+  workflow_dispatch:
+    inputs:
+      split: {type: choice, options: [dev, test], default: dev}
+      runs: {default: "1"}
+      parts: {description: Number of machines, default: "4"}
+      model: {default: "qwen3.5:4b"}
+      runner: {type: choice, options: [ubuntu-24.04-arm, ubuntu-24.04], default: ubuntu-24.04-arm}
+permissions:
+  contents: read
+env:
+  LLM_PROVIDER: ollama
+  LLM_MODEL: ${{ inputs.model }}
+  LLM_EFFORT: none
+  OLLAMA_VERSION: 0.40.26
+  OLLAMA_CONTEXT_LENGTH: 4096
+  SPLIT: ${{ inputs.split }}
+  RUNS: ${{ inputs.runs }}
+  PARTS: ${{ inputs.parts }}
+  MACHINE: GitHub Actions, ${{ inputs.runner }}, 4 cores, 16 GB
+jobs:
+  prepare:
+    runs-on: ${{ inputs.runner }}
+    outputs:
+      parts: ${{ steps.parts.outputs.list }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+      - id: parts
+        run: echo "list=$(seq -s, 1 "$PARTS" | sed 's/.*/[&]/')" >> "$GITHUB_OUTPUT"
+      - id: cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            data
+            models
+          key: ${{ inputs.runner }}-${{ hashFiles('src/**', 'evals/questions.json') }}
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: uv run gva setup
+      - name: Does this machine find the same passages as the saved results?
+        run: |
+          cp -r evals/results saved
+          uv run python evals/run.py retrieval --split "$SPLIT"
+          uv run python - <<'EOF'
+          import json, os
+          name = "retrieval.json" if os.environ["SPLIT"] == "test" else "retrieval-dev.json"
+          a, b = (json.load(open(f"{d}/{name}"))["rows"] for d in ("saved", "evals/results"))
+          pairs = [(x["systems"][s], y["systems"][s]) for x, y in zip(a, b) for s in x["systems"]]
+          print(sum(x["passages"] != y["passages"] for x, y in pairs), "lists differ,",
+                sum(x["found"] != y["found"] for x, y in pairs), "in what they find, of", len(pairs))
+          EOF
+  part:
+    needs: prepare
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(needs.prepare.outputs.parts) }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            data
+            models
+          key: ${{ inputs.runner }}-${{ hashFiles('src/**', 'evals/questions.json') }}
+          fail-on-cache-miss: true
+      - name: Start the model
+        run: |
+          curl -fsSL https://ollama.com/install.sh | sh
+          sudo systemctl stop ollama
+          nohup ollama serve > ollama.log 2>&1 &
+          sleep 5
+          ollama pull "$LLM_MODEL"
+          ollama list
+          ollama show "$LLM_MODEL" | head -20
+      - run: uv run python evals/run.py answers --split "$SPLIT" --runs "$RUNS" --part "${{ matrix.part }}/$PARTS"
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: log-${{ matrix.part }}
+          path: runs/*.jsonl
+          retention-days: 3
+  result:
+    needs: part
+    runs-on: ${{ inputs.runner }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            data
+            models
+          key: ${{ inputs.runner }}-${{ hashFiles('src/**', 'evals/questions.json') }}
+          fail-on-cache-miss: true
+      - uses: actions/download-artifact@v8
+        with:
+          path: logs
+      - run: |
+          mkdir runs
+          name=$(basename "$(find logs -name '*.jsonl' | head -1)")
+          cat logs/*/*.jsonl > "runs/$name"
+          wc -l "runs/$name"
+          uv run python evals/run.py answers --split "$SPLIT" --runs "$RUNS"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: result
+          path: evals/results/answers-*.json
+          retention-days: 3

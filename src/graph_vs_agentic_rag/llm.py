@@ -102,6 +102,8 @@ def _openai(system: str, message: str, schema: dict | None, seed: int, limit: in
         model=config.LLM_MODEL,
         messages=[{"role": "system", "content": system}, {"role": "user", "content": message}],
     )
+    if config.LLM_EFFORT:
+        create = partial(create, reasoning_effort=config.LLM_EFFORT)
     if schema:
         shape = {"name": "answer", "schema": schema, "strict": True}
         create = partial(create, response_format={"type": "json_schema", "json_schema": shape})
