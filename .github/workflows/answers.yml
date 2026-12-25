@@ -10,7 +10,7 @@ on:
       runs: {default: "1"}
       parts: {description: Number of machines, default: "4"}
       model: {default: "qwen3.5:4b"}
-      runner: {type: choice, options: [ubuntu-24.04-arm, ubuntu-24.04], default: ubuntu-24.04-arm}
+      runner: {type: choice, options: [ubuntu-24.04, ubuntu-24.04-arm], default: ubuntu-24.04}
 permissions:
   contents: read
 env:
@@ -54,6 +54,12 @@ jobs:
           print(sum(x["passages"] != y["passages"] for x, y in pairs), "lists differ,",
                 sum(x["found"] != y["found"] for x, y in pairs), "in what they find, of", len(pairs))
           EOF
+          mkdir here && cp evals/results/retrieval*.json here/
+      - uses: actions/upload-artifact@v7
+        with:
+          name: retrieval
+          path: here
+          retention-days: 3
   part:
     needs: prepare
     runs-on: ${{ inputs.runner }}
