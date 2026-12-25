@@ -1,18 +1,21 @@
 # The long measurement with a bigger open model, on GitHub's own machines. Started by hand:
 #   gh workflow run answers.yml -f split=dev
 # Every part answers its share of the questions; the last job puts the logs together and writes the
-# file for evals/results.
+# file for evals/results. A part that runs out of time keeps its log. To go on from there:
+#   gh workflow run answers.yml -f split=dev -f resume=<id of the unfinished run>
 name: Measure answers
 on:
   workflow_dispatch:
     inputs:
       split: {type: choice, options: [dev, test], default: dev}
       runs: {default: "1"}
-      parts: {description: Number of machines, default: "4"}
+      parts: {description: Into how many jobs the questions are split, default: "4"}
+      resume: {description: Go on from the logs of this run, default: ""}
       model: {default: "qwen3.5:4b"}
       runner: {type: choice, options: [ubuntu-24.04, ubuntu-24.04-arm], default: ubuntu-24.04}
 permissions:
   contents: read
+  actions: read # the logs of an earlier run
 env:
   LLM_PROVIDER: ollama
   LLM_MODEL: ${{ inputs.model }}
@@ -66,6 +69,7 @@ jobs:
     timeout-minutes: 350
     strategy:
       fail-fast: false
+      max-parallel: 8 # leaves machines free for other work of the same account
       matrix:
         part: ${{ fromJSON(needs.prepare.outputs.parts) }}
     steps:
@@ -87,7 +91,20 @@ jobs:
           ollama pull "$LLM_MODEL"
           ollama list
           ollama show "$LLM_MODEL" | head -20
+      - if: inputs.resume != ''
+        uses: actions/download-artifact@v8
+        with:
+          pattern: log-*
+          path: earlier
+          run-id: ${{ inputs.resume }}
+          github-token: ${{ github.token }}
+      - if: inputs.resume != ''
+        run: | # a line that was cut off when the time ran out is left out
+          mkdir runs
+          grep -h '}$' earlier/*/*.jsonl > "runs/$(basename "$(find earlier -name '*.jsonl' | head -1)")"
+          wc -l runs/*.jsonl
       - run: uv run python evals/run.py answers --split "$SPLIT" --runs "$RUNS" --part "${{ matrix.part }}/$PARTS"
+        timeout-minutes: 320 # a job ends after 6 hours; the log must be saved before
       - if: always()
         uses: actions/upload-artifact@v7
         with:
@@ -113,7 +130,7 @@ jobs:
       - run: |
           mkdir runs
           name=$(basename "$(find logs -name '*.jsonl' | head -1)")
-          cat logs/*/*.jsonl > "runs/$name"
+          grep -h '}$' logs/*/*.jsonl > "runs/$name"
           wc -l "runs/$name"
           uv run python evals/run.py answers --split "$SPLIT" --runs "$RUNS"
       - uses: actions/upload-artifact@v7

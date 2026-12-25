@@ -1,4 +1,5 @@
 {
+ "machine": "Apple M1 laptop, 8 GB",
  "model": "qwen2.5:0.5b",
  "runs": 3,
  "rows": [
