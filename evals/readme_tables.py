@@ -11,6 +11,7 @@ from pathlib import Path
 
 import numpy as np
 
+from graph_vs_agentic_rag.agent import FOLLOW_UPS
 from graph_vs_agentic_rag.systems import SYSTEMS
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -128,10 +129,13 @@ def differences() -> str:
     changed = sum(set(a["passages"]) != set(b["passages"]) for a, b in pairs)
     helped = sum(sum(b["found"]) > sum(a["found"]) for a, b in pairs)
     hurt = sum(sum(b["found"]) < sum(a["found"]) for a, b in pairs)
+    early = [a["found"] for a in without if a["calls"] <= FOLLOW_UPS]
     return (
         table(head, rows)
         + f"\n\nThe graph tool changed the passages of the agent in {changed} of {len(pairs)} "
-        f"questions. It found more supporting passages in {helped} of them and fewer in {hurt}."
+        f"questions. It found more supporting passages in {helped} of them and fewer in {hurt}.\n"
+        f"The agent without the graph stopped before its step limit in {len(early)} questions, and "
+        f"in {sum(not all(f) for f in early)} of these a supporting passage was still missing."
     )
 
 
@@ -188,7 +192,8 @@ def spread(system: str, field: str) -> str:
 
 def answers() -> str:
     rows = []
-    for system, name in (SYSTEMS | PLANNED).items():
+    ceiling = {"supporting passages": "*All supporting passages given, no search needed*"}
+    for system, name in (SYSTEMS | PLANNED | ceiling).items():
         made_up = (1 - runs(system, "not_found", answerable=False)).sum(axis=1)
         change = (runs(system, "exact").mean(axis=0) - runs("plain", "exact").mean(axis=0)) * 1.0
         rows.append(
@@ -207,9 +212,24 @@ def answers() -> str:
         *(f"{h} hops" for h in HOPS),
         "Against plain RAG [95% interval]",
         "Word overlap (F1)",
-        "Made-up answers, no answer in the passages",
+        "Made-up answers to questions without one",
     ]
-    return table(head, rows)
+    best = 100 * runs("supporting passages", "exact").mean()
+    dev = [r for r in load(f"{ANSWERS}-dev")["rows"] if r["answerable"]]
+    plain, given = (
+        100 * np.mean([r["exact"] for r in dev if r["system"] == s])
+        for s in ("plain", "supporting passages")
+    )
+    return (
+        table(head, rows)
+        + "\n\nThe reader is the bottleneck, not the search: with every supporting passage in the "
+        f"prompt, this model still gets only {best:.1f}% exactly right (a row that was added after "
+        "the test, to explain the low scores). None of the systems differs from plain RAG by more "
+        "than chance, so this table does not rank them. The model did better on the development "
+        f"questions ({plain:.1f}% with plain RAG, {given:.1f}% with all supporting passages). The "
+        "same code gave the same scores there again after the test, so the test questions are "
+        "harder for it."
+    )
 
 
 # --- cost ---
@@ -316,7 +336,7 @@ def choice() -> str:
         ],
         [
             "Questions join three or four facts",
-            "No clear winner here; the graph in one shot is the weakest",
+            "No clear difference here, so the cheapest: plain RAG",
             " · ".join(
                 f"{h} hops: plain {percent(found('plain', h).mean())}, graph "
                 f"{percent(found('graph', h).mean())}, agent {percent(found('agent', h).mean())}"
@@ -357,8 +377,8 @@ def main() -> None:
     old = new = path.read_text(encoding="utf-8")
     for part in TABLES:
         name = part.__name__
-        pattern = rf"(<!-- {name}:start -->\n).*?(\n<!-- {name}:end -->)"
-        content = part()
+        pattern = rf"(<!-- {name}:start -->\n).*?(<!-- {name}:end -->)"
+        content = part() + "\n"
         new, times = re.subn(pattern, lambda m, c=content: m[1] + c + m[2], new, flags=re.S)
         if times != 1:
             raise SystemExit(f"README.md has {times} places for the table {name!r}")

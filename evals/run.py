@@ -118,7 +118,7 @@ def extraction_sample(size: int = 100) -> dict:
 
 def forecast(questions: int, runs: int) -> tuple[int, int, int]:
     """Calls, tokens in and tokens out of `answers`, rounded up from the local model."""
-    calls = questions * runs * len({**SYSTEMS, **PLANNED}) + questions
+    calls = questions * runs * (len({**SYSTEMS, **PLANNED}) + 1) + questions
     steps = questions * runs * len(PLANNED) * agent.FOLLOW_UPS
     return calls + steps, calls * 1200 + steps * 1000, calls * 20 + steps * 50
 
@@ -129,7 +129,7 @@ async def answers(questions: list[data.Question], runs: int, path: Path) -> dict
         for line in path.read_text(encoding="utf-8").splitlines():
             row = json.loads(line)
             done[row["id"], row["system"], row["run"]] = row
-    plan = [*SYSTEMS, *PLANNED, "wrong passages"]
+    plan = [*SYSTEMS, *PLANNED, "wrong passages", "supporting passages"]
     others = turn(questions, 1)  # the control answers from the passages of the next question
     path.parent.mkdir(exist_ok=True)
     async with Systems(library()) as systems:
@@ -142,6 +142,10 @@ async def answers(questions: list[data.Question], runs: int, path: Path) -> dict
                         start = time.perf_counter()
                         if name == "wrong passages":
                             trace = await systems.retrieve("plain", others[number].text)
+                        elif name == "supporting passages":  # the best that any search could do
+                            trace = await systems.retrieve("plain", q.text)
+                            rest = [p for p in trace.passages if p not in q.support]
+                            trace.passages = (q.support + rest)[: agent.BUDGET]
                         elif name in PLANNED:
                             choose = agent.by_model(seed=run)
                             trace = await systems.retrieve(PLANNED[name], q.text, choose)
@@ -179,6 +183,18 @@ def answered(systems: Systems, q: data.Question, trace: Trace, seed: int) -> dic
     }
 
 
+def summary(rows: list[dict]) -> None:
+    for system in dict.fromkeys(r["system"] for r in rows):
+        mine = [r for r in rows if r["system"] == system]
+        asked = [r for r in mine if r["answerable"]]
+        exact, f1 = (100 * statistics.mean(r[s] for r in asked) for s in ("exact", "f1"))
+        made_up = [not r["not_found"] for r in mine if not r["answerable"]]
+        print(
+            f"{system:20} exact {exact:5.1f}%  F1 {f1:5.1f}%  "
+            f"made up {sum(made_up)} of {len(made_up)}"
+        )
+
+
 def save(name: str, result: dict) -> None:
     """One row per line, so that a change shows up in git as a change of few lines."""
     rows = result.pop("rows", None)
@@ -208,7 +224,9 @@ def main() -> None:
     llm.confirm(args.yes, *forecast(len(questions), args.runs))
     model = config.LLM_MODEL.replace("/", "_").replace(":", "_")
     log = RUNS / f"answers-{model}{suffix}.jsonl"
-    save(f"answers-{model}{suffix}", asyncio.run(answers(questions, args.runs, log)))
+    result = asyncio.run(answers(questions, args.runs, log))
+    summary(result["rows"])
+    save(f"answers-{model}{suffix}", result)
 
 
 if __name__ == "__main__":

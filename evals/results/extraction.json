@@ -3,8 +3,8 @@
  "sample": 100,
  "failed": 15,
  "passages": 4452,
- "tokens_in": 163.6,
- "tokens_out": 156.9,
- "seconds": 3.98,
+ "tokens_in": 168,
+ "tokens_out": 253.4,
+ "seconds": 5.22,
  "usd": 0.0
 }

@@ -56,9 +56,10 @@ def test_answers_are_scored_and_a_stopped_run_goes_on(monkeypatch, tmp_path):
     log = tmp_path / "log.jsonl"
     result = asyncio.run(evals.answers(QUESTIONS, 2, log))
     rows = result["rows"]
-    assert len(rows) == 3 * (6 * 2 + 1)  # six systems twice, one control once
+    assert len(rows) == 3 * (7 * 2 + 1)  # six systems and the ceiling twice, one control once
     assert sum(r["stopped"].startswith("model error") for r in rows) == 1
     assert all("answer" not in r for r in rows)
+    assert all(all(r["found"]) for r in rows if r["system"] == "supporting passages")
     planned = [r for r in rows if r["system"] == "agent+model"]
     assert {(r["model_calls"], r["tokens"]) for r in planned} <= {(2, 160), (1, 55)}
     assert all(r["not_found"] for r in rows if r["id"] == "q3" and r["system"] != "wrong passages")
