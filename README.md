@@ -59,7 +59,7 @@ Measured on: Apple M1 laptop, 8 GB. The 8-bit embedding model gives slightly dif
 | Questions join three or four facts | No clear difference here, so the cheapest: plain RAG | 3 hops: plain 61%, graph 56%, agent 59% · 4 hops: plain 49%, graph 46%, agent 52% |
 | You already have an agent that searches again | Leave the graph out | passages found: 67% against 67% without it; exact answers of the 4B model: 27% against 26% |
 | The texts change often, or only a model can extract the facts | Agent | nothing to rebuild; a graph by the model costs 1.9 million tokens |
-| A small model could plan the steps | Fixed rules for the steps | 4B model: 23% exact answers against 26% with rules, for 1.9 times the tokens; 0.5B model: 62% of the passages found against 67% |
+| A small model could plan the steps | Fixed rules for the steps: no worse, and cheaper | 4B model: 23% exact answers against 26% with rules, for 1.9 times the tokens; 0.5B model: 62% of the passages found against 67% |
 <!-- choice:end -->
 
 This holds for this collection, these questions and these simple versions of each method. It is not a general ranking.
@@ -79,9 +79,9 @@ Two open models read the same passages with the same prompt: `qwen3.5:4b` on Git
 | Agent, search and graph; the model plans | 26.0 (22.0–29.3) | 33.8 | 24.7 | 11.5 | +6.0 [+1.3, +10.9] | 33.8 (30.1–36.4) | 18 of 40 |
 | *All supporting passages given, no search needed* | 41.8 (37.3–44.7) | 40.7 | 45.3 | 38.5 | +21.8 [+15.1, +28.4] | 52.8 (51.2–53.7) | 16 of 40 |
 
-With this model, better passages do become better answers. For two hops, GraphRAG gains +12.3 [+2.5, +22.5] points on plain RAG and the agent +12.7 [+5.4, +21.1]. Over all questions only the agents are clearly ahead; for three hops, GraphRAG is rather behind: -10.7 [-21.3, +0.0].
+With this model, better passages do become better answers. For two hops, GraphRAG gains +12.3 [+2.5, +22.5] points on plain RAG and the agent +12.7 [+5.4, +21.1]. Over all questions only agents are ahead by more than chance, and not each of them; for three hops, GraphRAG is rather behind: -10.7 [-21.3, +0.0].
 
-Adding the graph to the agent that follows rules changes +0.9 [-0.9, +2.9] points. If the model plans the steps, the graph tool brings +2.7 [-1.1, +6.4] points, and +6.4 [+1.0, +12.7] for two hops: a hint, not a result, because it is one of many comparisons and the planning model does not beat the rules in any case.
+Adding the graph to the agent that follows rules changes +0.9 [-0.9, +2.9] points. If the model plans the steps, the graph tool brings +2.7 [-1.1, +6.4] points, and +6.4 [+1.0, +12.7] for two hops. That is a hint, not a result: it is one of many comparisons, and overall the planning model is not better than the rules.
 
 The last row shows what is left to gain: with all supporting passages in the prompt the model gets 45% right for three hops and 39% for four, where the best system reaches 25% and 18%. For long chains, the search is still the bottleneck.
 <!-- answers:end -->
