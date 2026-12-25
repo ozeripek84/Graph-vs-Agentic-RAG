@@ -31,9 +31,9 @@ No language model is involved here: the agent follows fixed rules.
 | Supporting passages found | All 150 questions | 2 hops (68) | 3 hops (50) | 4 hops (32) | Questions with all of them | Tool calls | Search time |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | Plain RAG, one search | **61%** | 67% | 61% | 49% | 39 of 150 | 1.0 | 8 ms |
-| GraphRAG, one search | **65%** | 81% | 56% | 46% | 59 of 150 | 1.0 | 51 ms |
-| Agent, search | **67%** | 80% | 59% | 52% | 58 of 150 | 3.6 | 38 ms |
-| Agent, search and graph | **67%** | 80% | 59% | 52% | 56 of 150 | 3.6 | 37 ms |
+| GraphRAG, one search | **65%** | 81% | 56% | 46% | 59 of 150 | 1.0 | 50 ms |
+| Agent, search | **67%** | 80% | 59% | 52% | 58 of 150 | 3.6 | 39 ms |
+| Agent, search and graph | **67%** | 80% | 59% | 52% | 56 of 150 | 3.6 | 38 ms |
 <!-- evidence:end -->
 
 <!-- differences:start -->
@@ -98,8 +98,8 @@ Times are from a laptop with 8 GB of memory and are a rough guide: the local mod
 <!-- setup:start -->
 | Built once | Time | Tokens | Size |
 | --- | ---: | ---: | ---: |
-| Flat index, needed by all | 272 s | 0 | 6.8 MB |
-| Graph, names found by rules | 6 s | 0 | 0.9 MB |
+| Flat index, needed by all | 108 s | 0 | 6.8 MB |
+| Graph, names found by rules | 2 s | 0 | 0.9 MB |
 | Graph, facts extracted by `qwen2.5:0.5b`, projected | 6.5 hours | 1.9 million | not built |
 
 The last row is a sample of 100 passages scaled to 4,452. In 15 of the 100 the model did not return usable facts.
@@ -111,7 +111,7 @@ When has the graph paid for itself? Its cost comes once, the cost of further sea
 | GraphRAG costs less than the agent | In time after | In tokens after |
 | --- | ---: | ---: |
 | Graph by rules, agent by rules | never | both use none |
-| Graph by rules, agent planned by the model | 4 questions | at once |
+| Graph by rules, agent planned by the model | 2 questions | at once |
 | Graph by the model, agent by rules | never | never |
 | Graph by the model, agent planned by the model | 13,690 questions | 1,346 questions |
 <!-- payoff:end -->
