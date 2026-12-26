@@ -6,6 +6,15 @@ Some questions need two or more facts that stand in different texts, and a singl
 
 An independent portfolio project, not an employer's system or data.
 
+## Purpose
+
+- **The problem.** A knowledge graph takes work to build and to keep up to date. An agent takes extra steps at every question. Many teams have one of them and wonder whether they also need the other.
+- **The data.** Public questions that join two, three or four facts from different texts, each with the passages that are needed for the answer.
+- **The method.** Four ways to search the same passages, with the same number of places in the prompt and the same model. Controls break one part at a time to see whether it did the work.
+- **What I learned.** For two facts, either repair is worth it. An agent that can already search again gained nothing measurable from the graph. And a model that is too small hides all differences between the searches.
+
+[walkthrough.ipynb](walkthrough.ipynb) teaches the way there step by step: the measures by hand, which link of a chain gets lost, what belongs to the search and what to the model, and when a graph has paid for itself. `uv run --group notebook jupyter lab walkthrough.ipynb` opens it; no model is needed.
+
 ```mermaid
 flowchart LR
     Q[Question] --> P[Plain RAG<br/>one search]
