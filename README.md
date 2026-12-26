@@ -19,6 +19,8 @@ flowchart LR
 
 ## Results
 
+**The model is small, on purpose.** Both models are small and run without a graphics card. With the same passages and the same prompt, the agent goes from 4.7% exact answers with `qwen2.5:0.5b` to 26.4% with `qwen3.5:4b`. I expect a strong hosted model to go further, but that was not measured. It would not repair everything: for questions that join three or four facts, the search is still the bottleneck.
+
 In short: for questions that join two facts, GraphRAG and the agent both find clearly more of the needed passages than one plain search, and they are about equal. For three and four facts, neither is clearly better than plain RAG. Giving the graph to the agent as well adds nothing measurable. With a 4B model that reads the passages, the same picture shows in the answers.
 
 150 questions from [MuSiQue](https://github.com/StonyBrookNLP/musique) that have an answer and 40 that have none, over one shared collection of 4,452 passages. All systems hand exactly 8 passages to the same prompt. The settings were fixed on 56 other questions before the test questions were run.
