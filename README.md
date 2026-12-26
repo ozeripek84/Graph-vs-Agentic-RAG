@@ -226,7 +226,7 @@ The tables above were measured with `qwen3.5:4b` and `qwen2.5:0.5b`. To measure 
 ## What did not work
 
 - **The graph as a tool of the agent.** It often changed which passages the agent brought back, but hardly ever how many of the needed ones.
-- **The graph for longer chains.** In one shot it found no more than plain RAG for three and four hops. A likely reason, which I did not test: the walk starts at what the question resembles, and in a long chain the last facts are too far from there.
+- **The graph for longer chains.** In one shot it found no more than plain RAG for three and four hops. A look at each link of the chain, taken after the test as an explanation and not as a second result ([walkthrough.ipynb](walkthrough.ipynb), section 5), shows the largest loss at the first link: compared with plain RAG, its passage is found in 70% instead of 88% of the questions with three hops, and in 59% instead of 84% with four. There are only eight places, and passages that come in over links take some of them. The last link is found less often with three hops (36% instead of 52%), but not with four (38% instead of 31%).
 - **A small model as planner.** The 0.5B model mostly repeats the first query, and the loop stops it; an example in the prompt did not change that. The 4B model decides for itself when it has enough, but does not beat the rules either.
 - **The stop rule.** "Every word of the question is explained" is cheap but too trusting: the words can stand in passages that have nothing to do with each other.
 - **Reranking with a cross-encoder** helped a little on the development questions but took far longer than all other steps together, so it was left out.
